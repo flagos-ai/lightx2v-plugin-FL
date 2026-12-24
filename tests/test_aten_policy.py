@@ -89,13 +89,15 @@ def test_defaults_are_isolated_and_model_is_explicit(policy):
     ) == (None, None)
 
 
-def test_shipped_defaults_preserve_main_behavior(monkeypatch):
+@pytest.mark.parametrize("vendor", ["nvidia", "kunlunxin", "mthreads", "unknown"])
+def test_shipped_default_exclusions(monkeypatch, vendor):
     monkeypatch.setenv("LIGHTX2V_FL_AUTO_REGISTER", "0")
     from lightx2v_fl.aten_policy import get_global_gems_lists
 
-    assert get_global_gems_lists(
-        vendor_name="nvidia", model_name="wan", environ={}
-    ) == (None, None)
+    assert get_global_gems_lists(vendor_name=vendor, model_name="wan", environ={}) == (
+        None,
+        ["copy", "copy_", "zero", "zero_", "is_same_size"],
+    )
 
 
 @pytest.fixture
@@ -112,7 +114,10 @@ def enable(monkeypatch):
 @pytest.mark.parametrize(
     "values, expected",
     [
-        ({}, ("enable", {"unused": None})),
+        (
+            {},
+            ("enable", {"unused": ["copy", "copy_", "zero", "zero_", "is_same_size"]}),
+        ),
         ({"UNUSED": " add,mm "}, ("enable", {"unused": ["add", "mm"]})),
         ({"WHITELIST": "softmax"}, ("only_enable", {"include": ["softmax"]})),
         ({"BLACKLIST": " , "}, ("enable", {"unused": []})),
@@ -151,7 +156,7 @@ def test_registration_failure_is_not_cached(enable, monkeypatch):
     assert not enable._ENABLED
     gems.enable = lambda **kw: calls.append(kw)
     enable.enable_global_flaggems()
-    assert calls == [{"unused": None}, {"unused": None}]
+    assert calls == [{"unused": ["copy", "copy_", "zero", "zero_", "is_same_size"]}] * 2
 
 
 def test_missing_whitelist_api_never_enables_everything(enable, monkeypatch):
@@ -209,3 +214,43 @@ def test_enable_uses_detected_vendor_and_selected_model(
     monkeypatch.setenv("LIGHTX2V_FL_GEMS_MODEL", "wan")
     enable.enable_global_flaggems(model_name=explicit_model)
     assert calls == [{"unused": expected}]
+
+
+def test_common_defaults_merge_and_can_be_replaced(policy, monkeypatch):
+    monkeypatch.setattr(
+        policy,
+        "_read_defaults",
+        lambda: {
+            "platforms": {
+                "*": ["copy", "copy_", "zero", "zero_", "is_same_size"],
+                "kunlunxin": ["copy_", "mm"],
+            },
+            "models": {"wan": {"*": ["add"], "kunlunxin": ["mm", "linear"]}},
+        },
+    )
+    base = {"vendor_name": "kunlunxin", "model_name": "wan"}
+    assert policy.get_global_gems_lists(
+        **base, environ={"LIGHTX2V_FL_GEMS_BLACKLIST_APPEND": "zero,extra"}
+    ) == (
+        None,
+        [
+            "copy",
+            "copy_",
+            "zero",
+            "zero_",
+            "is_same_size",
+            "mm",
+            "add",
+            "linear",
+            "extra",
+        ],
+    )
+    assert policy.get_global_gems_lists(
+        **base, environ={"LIGHTX2V_FL_GEMS_BLACKLIST": "custom"}
+    ) == (None, ["custom"])
+    assert policy.get_global_gems_lists(
+        **base, environ={"LIGHTX2V_FL_GEMS_UNUSED": " , "}
+    ) == (None, [])
+    assert policy.get_global_gems_lists(
+        **base, environ={"LIGHTX2V_FL_GEMS_WHITELIST": "zero_"}
+    ) == (["zero_"], None)

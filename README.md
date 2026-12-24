@@ -5,8 +5,7 @@ the [FlagOS](https://github.com/FlagOpen) unified multi-chip stack:
 
 - **[FlagGems](https://github.com/FlagOpen/FlagGems)** — a Triton operator
   library that auto-detects the underlying vendor (NVIDIA / Ascend / Cambricon /
-  MetaX / MUSA / Kunlun / Iluvatar / …) and runs *one* set of kernels across all
-  of them.
+  MetaX / MUSA / Kunlun / Iluvatar / …) and selects supported implementations for each backend.
 - **[FlagCX](https://github.com/FlagOpen/FlagCX)** — a cross-chip collective
   communication library that plugs into PyTorch as a `flagcx` ProcessGroup
   backend.
@@ -17,10 +16,11 @@ LightX2V's `lightx2v_platform` already abstracts domestic chips, but each chip
 lives in its own `ops/<attn|mm|norm|rope>/<chip>/` directory with a hand-written
 kernel set. That is N adaptations for N chips.
 
-`flagos` is different: it is **one** `PLATFORM=flagos` backend that covers *every*
-chip FlagOS supports, by delegating compute to FlagGems and communication to
-FlagCX. Add a chip to FlagOS → it works in LightX2V through this plugin, no new
-LightX2V code.
+`flagos` is one `PLATFORM=flagos` integration that delegates compute to FlagGems
+and communication to FlagCX or the vendor runtime. Each model, specialized
+fusion and communication path still needs validation on the target platform.
+Install the matching vendor runtime and operator distributions before enabling
+a model-specific integration.
 
 ```
             ┌──────────────────────────────────────────────┐
@@ -42,19 +42,24 @@ LightX2V code.
 
 ## Install
 
+The plugin declares shared `loguru`, `flag_gems` and `flag-omni` dependencies in
+`pyproject.toml`; these are used across model integrations, not an H3-only extra.
+Install the platform-matched distributions first. Vendor PyTorch, FlagTree/Triton,
+the LightX2V host and optional FlagCX remain platform/environment dependencies.
+Do not replace an accelerator image's vendor packages with generic CUDA wheels.
+
 ```bash
-# 1. the plugin (this repo)
-pip install -e .
-
-# 2. FlagGems for your chip (example: NVIDIA)
-pip install "flag_gems[nvidia]"      # or [ascend], [cambricon], ...
-
-# 3. (optional, multi-card) FlagCX torch plugin for your chip
-#    see https://github.com/FlagOpen/FlagCX
+# Inside a prepared vendor environment with the shared dependencies installed:
+python -m pip install --no-deps -e .
+python -m pip check
 ```
 
-`flag_gems` and `flagcx` are **not** hard dependencies — the plugin degrades to
-torch reference implementations when they are absent, so `import` never breaks.
+No universal package version is imposed: a platform maintainer must choose and
+validate its matching operator builds. In particular, the validated P800 image
+uses vendor FlagGems 5.4.0rc2.post1; preserve that distribution. `--no-deps` avoids
+resolver-driven replacement but requires checking dependencies yourself.
+Generic operators can select an existing torch reference before execution;
+this is not a promise of full-model support or a fallback after a kernel error.
 
 ## Use
 
@@ -99,13 +104,17 @@ LIGHTX2V_FL_GLOBAL_GEMS=1 PLATFORM=flagos python lightx2v/infer.py ...
 
 ### Global ATen selection rules
 
+The default exclusions on every platform are `copy`, `copy_`, `zero`, `zero_`, and
+`is_same_size`. These are FlagGems implementation names; `zero_` is a separate
+in-place operator and is not an alias for `zero`.
+
 These settings apply only when global patching is enabled. They do not control
 explicit weight-template calls such as `flagos_rms_norm`.
 
 The precedence follows vllm-plugin-FL: nonempty whitelist and blacklist values
 conflict. A whitelist replaces all default exclusions and ignores append. An
-explicit blacklist replaces both platform and model defaults. Otherwise the
-blacklist combines platform defaults, model defaults for `*`, then model defaults
+explicit blacklist replaces all common, platform and model defaults. Otherwise the
+blacklist combines common (`platforms.*`) defaults, platform defaults, model defaults for `*`, then model defaults
 for the detected FlagGems vendor. Append extends the selected blacklist; duplicates
 are removed in first-seen order. `GEMS_UNUSED` retains its exclusion behavior as a
 legacy blacklist alias. Setting both it and `GEMS_BLACKLIST` to nonempty values is
@@ -121,8 +130,9 @@ to FlagGems.
 
 Maintainers can add exclusions to [`global_gems.json`](lightx2v_fl/configs/global_gems.json):
 `platforms` maps FlagGems vendor names to lists, while `models` maps exact model
-keys to `{ "*": [...], "nvidia": [...] }`. The shipped maps are empty, preserving
-the existing default of `enable(unused=None)`. Unknown vendors/models add no defaults.
+keys to `{ "*": [...], "nvidia": [...] }`. The common platform list applies to every vendor; the NVIDIA MiniMax-H3 model
+policy adds precision-sensitive or slower generic replacements to the exclusions.
+Unknown vendors/models use the common default exclusions.
 
 Set `LIGHTX2V_FL_GEMS_MODEL` before automatic registration. Alternatively, leave
 `LIGHTX2V_FL_GLOBAL_GEMS=0` and call
@@ -240,8 +250,18 @@ pytest -q tests/test_smoke.py  # requires the LightX2V host; CPU fallback smoke
 MVP skeleton. The op `apply()` paths call FlagGems where its API is available and
 fall back to torch otherwise; per-chip kernel selection and numerical alignment
 (esp. fp8/int8 quant gemm) need validation on real hardware. See repo issues /
-roadmap.
+roadmap. For the scoped MiniMax-H3 support, validated configurations, examples
+and platform restrictions, see [MiniMax-H3 integration](docs/minimax-h3.md).
 
 ## License
 
 Apache-2.0
+
+### MiniMax-H3 global operator policy
+
+Selecting `model_name="minimax_h3"` (or
+`LIGHTX2V_FL_GEMS_MODEL=minimax_h3`) on NVIDIA uses the packaged conservative
+exclusion list for H3. It leaves native GEMMs and sensitive arithmetic in place.
+Explicit whitelist/blacklist/append precedence is unchanged; this policy does
+not enable global registration, install H3 fusions or assert whole-model
+support on an untested chip. Non-NVIDIA vendors retain their existing defaults.
