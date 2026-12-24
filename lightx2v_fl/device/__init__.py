@@ -102,10 +102,13 @@ class FlagOSDevice:
         rank = int(os.environ.get("RANK", "0"))
 
         # Distributed libraries may create streams during initialization.
-        # LOCAL_RANK, not global rank modulo device count, owns this device.
+        # Prefer LOCAL_RANK; preserve rank-modulo binding for legacy launchers.
         mod = getattr(torch, dev, None)
         if mod is not None and hasattr(mod, "set_device"):
-            mod.set_device(int(os.environ.get("LOCAL_RANK", "0")))
+            local_rank = os.environ.get("LOCAL_RANK")
+            mod.set_device(
+                int(local_rank) if local_rank is not None else rank % mod.device_count()
+            )
 
         backend = _select_dist_backend(dev)
         logger.info(f"[lightx2v-fl] init_process_group(backend='{backend}', rank={rank}).")

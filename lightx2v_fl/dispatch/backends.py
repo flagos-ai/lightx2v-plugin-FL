@@ -114,11 +114,12 @@ def flash_attn_call(op_name, args, kwargs):
     if op_name != "attention" or len(args) != 3:
         return None
     try:
-        from flash_attn import flash_attn_func
+        import flash_attn
     except ModuleNotFoundError as exc:
         if exc.name == "flash_attn":
             return None
         raise
+    flash_attn_func = getattr(flash_attn, "flash_attn_func", None)
     q, k, v = args
     if any(x.ndim != 4 for x in args):
         return None
@@ -131,6 +132,10 @@ def flash_attn_call(op_name, args, kwargs):
         "causal": kwargs.get("is_causal", False),
         "return_attn_probs": False,
     }
+
+    # Check the public signature without running or materializing any tensors.
+    if bind_call(flash_attn_func, args, parameters) is None:
+        return None
 
     # Layout adaptation is performed only after this backend is selected.
     def run():

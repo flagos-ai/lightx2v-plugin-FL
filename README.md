@@ -130,8 +130,9 @@ to FlagGems.
 
 Maintainers can add exclusions to [`global_gems.json`](lightx2v_fl/configs/global_gems.json):
 `platforms` maps FlagGems vendor names to lists, while `models` maps exact model
-keys to `{ "*": [...], "nvidia": [...] }`. The platform maps are empty; the NVIDIA MiniMax-H3 model policy excludes precision-sensitive or slower generic replacements, preserving
-the existing default of `enable(unused=None)`. Unknown vendors/models add no defaults.
+keys to `{ "*": [...], "nvidia": [...] }`. The common platform list applies to every vendor; the NVIDIA MiniMax-H3 model
+policy adds precision-sensitive or slower generic replacements to the exclusions.
+Unknown vendors/models use the common default exclusions.
 
 Set `LIGHTX2V_FL_GEMS_MODEL` before automatic registration. Alternatively, leave
 `LIGHTX2V_FL_GLOBAL_GEMS=0` and call
@@ -249,7 +250,8 @@ pytest -q tests/test_smoke.py  # requires the LightX2V host; CPU fallback smoke
 MVP skeleton. The op `apply()` paths call FlagGems where its API is available and
 fall back to torch otherwise; per-chip kernel selection and numerical alignment
 (esp. fp8/int8 quant gemm) need validation on real hardware. See repo issues /
-roadmap.
+roadmap. For the scoped MiniMax-H3 support, validated configurations, examples
+and platform restrictions, see [MiniMax-H3 integration](docs/minimax-h3.md).
 
 ## License
 

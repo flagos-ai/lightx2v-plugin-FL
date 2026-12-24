@@ -17,7 +17,12 @@ FlagGems and FlagOmni distributions. These are plugin-level dependencies declare
 in `pyproject.toml`, shared by all model integrations. Install this plugin with
 `python -m pip install --no-deps .` in the prepared vendor environment and check
 `python -m pip check`; do not replace vendor operator packages with a generic
-source pin.
+source pin. The H3 operator APIs are available in FlagOmni commit
+`431a7e6fcb9251fd7b44cdcb665839f4771b425f`, now merged into its
+main at `3c10f27c7a69eed31dc5a3587299e7facb09b312`. The CPU ABI tests
+use this API revision; install a build of it or a compatible release for
+the optional Sage/fusion path. A native BF16 configuration does not select
+FlagOmni kernels.
 
 `examples/minimax_h3_sm90.json` is a single-H100, fully resident, fixed-conditioning
 configuration. Set its AdaLN cache directory to a cache generated with the same

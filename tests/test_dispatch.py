@@ -1,6 +1,7 @@
 """CPU selection tests with recording backends, without a LightX2V install."""
 
 import importlib
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -283,3 +284,30 @@ def test_native_flash_failure_does_not_retry(dispatch, monkeypatch):
             torch_impl=lambda *a: pytest.fail("retry"),
             config=config,
         )
+
+
+@pytest.mark.parametrize("available", ["missing", "incompatible"])
+def test_native_flash_missing_or_incompatible_api_falls_back(
+    dispatch, monkeypatch, available
+):
+    calls = []
+
+    def incompatible(q, k, v):
+        pytest.fail("Must reject the incompatible signature before execution")
+
+    flash = SimpleNamespace()
+    if available == "incompatible":
+        flash.flash_attn_func = incompatible
+    monkeypatch.setitem(sys.modules, "flash_attn", flash)
+    q = torch.ones(1, 2, 3, 4)
+    config = {"fl_dispatch": {"attention": {"order": ["flash_attn", "torch"]}}}
+
+    def reference(q, k, v):
+        calls.append(q)
+        return q
+
+    assert (
+        dispatch.dispatch_op("attention", q, q, q, torch_impl=reference, config=config)
+        is q
+    )
+    assert calls == [q]

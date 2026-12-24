@@ -44,7 +44,9 @@ def test_sync_and_restore_on_error():
 
 
 def test_other_vendor_rejected_before_patching():
-    original = lambda: None
+    def original():
+        return None
+
     dist = SimpleNamespace(all_to_all_single=original)
     with pytest.raises(RuntimeError, match="kunlunxin"):
         with module.synchronized_all_to_all(dist, None, vendor_name="nvidia"):
@@ -52,7 +54,8 @@ def test_other_vendor_rejected_before_patching():
     assert dist.all_to_all_single is original
 
 
-def test_device_binding_precedes_process_group(monkeypatch):
+@pytest.mark.parametrize("local_rank,expected", [("3", 3), (None, 1)])
+def test_device_binding_precedes_process_group(monkeypatch, local_rank, expected):
     import sys
     import torch
     import torch.distributed as dist
@@ -76,7 +79,11 @@ def test_device_binding_precedes_process_group(monkeypatch):
     device_spec.loader.exec_module(device_module)
     events = []
     monkeypatch.setenv("RANK", "17")
-    monkeypatch.setenv("LOCAL_RANK", "1")
+    if local_rank is None:
+        monkeypatch.delenv("LOCAL_RANK", raising=False)
+    else:
+        monkeypatch.setenv("LOCAL_RANK", local_rank)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 8)
     monkeypatch.setattr(device_module, "_detect_torch_device", lambda: "cuda")
     monkeypatch.setattr(device_module, "_select_dist_backend", lambda dev: "nccl")
     monkeypatch.setattr(
@@ -88,4 +95,4 @@ def test_device_binding_precedes_process_group(monkeypatch):
         lambda **kwargs: events.append(("pg", kwargs["backend"])),
     )
     device_module.FlagOSDevice.init_parallel_env()
-    assert events == [("device", 1), ("pg", "nccl")]
+    assert events == [("device", expected), ("pg", "nccl")]
