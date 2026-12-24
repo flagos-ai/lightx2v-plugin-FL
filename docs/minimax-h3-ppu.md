@@ -72,19 +72,13 @@ The weights are the Diffusers-layout release (`transformer/`, `text_encoder/`,
 needed for `model_variant=fl2av`; the `FL2VA/`, `Ref2VA/` and `transformer_ref/`
 trees are not used by this path.
 
-The upstream FastAPI service uses the same runner and environment:
-
-```bash
-python -m lightx2v.server --model_cls minimax_h3 --model-variant fl2av \
-  --model_path /models/MiniMax-H3 --config_json examples/minimax_h3_ppu.json \
-  --host 0.0.0.0 --port 18300
-
-curl -s -X POST http://127.0.0.1:18300/v1/tasks/video/ \
-  -H 'Content-Type: application/json' \
-  -d '{"task":"t2av","prompt":"...","seed":42,"num_frames":124,
-       "size":[544,960],"save_result_path":"/tmp/h3-api.mp4"}'
-curl -s http://127.0.0.1:18300/v1/tasks/<task_id>/status
-```
+The commands above use the plugin launcher, which binds the runner's
+`fl_dispatch` policy to its operator weights. The upstream FastAPI entry
+point does not install this binding. A one-step service smoke was reported
+for this environment, but it does not establish that the service selects the
+same native FlashAttention backend as the CLI. Use the launcher for the
+documented baseline; service deployment requires equivalent policy binding
+and verification of the selected attention and RMSNorm backends.
 
 ## Measured results
 
@@ -127,8 +121,9 @@ correct sunrise-lake boat clip; audio was non-silent (RMS 0.24).
   exercised on this device.
 - Only 544x960 / 124 frames / 29 steps was checked for semantics. Higher
   resolution and 2K presets still need their own memory and quality runs.
-- The service path was validated end-to-end with the 1-step config; the
-  29-step config uses the same runner but should be re-run before production.
+- The upstream service's one-step smoke is separate from the CLI's operator
+  audit. Service backend selection and the 29-step service run remain
+  unverified for the documented native operator policy.
 - No plugin source changes were required. The adaptation consists of the
   example configs, the memory-granularity choice above, and the Python
   dependency set documented here.
