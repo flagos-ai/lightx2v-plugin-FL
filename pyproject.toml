@@ -12,9 +12,12 @@ requires-python = ">=3.10"
 
 # Shared across model integrations. Install vendor-matched distributions first.
 # No generic torch/compiler dependency: accelerator images own those binaries.
-# Unversioned names recognize installed vendor distributions without forcing a
-# replacement by an unrelated public wheel. Use --no-deps in prepared images.
-dependencies = ["loguru", "flag_gems", "flag-omni"]
+# Keep the image's vendor FlagGems. MAGI-2 needs the public FlagOmni APIs below.
+dependencies = [
+    "loguru",
+    "flag_gems",
+    "flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@020ab0da5615269a207ebecfdd58965c849f30e9",
+]
 
 [project.optional-dependencies]
 dev = ["pytest"]

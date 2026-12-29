@@ -19,7 +19,7 @@
     "ep_size": 16,
     "overlap_ep": true,
     "context_p_size": 2,
-    "ep_chunk_size": 2048
+    "ep_chunk_size": 8192
   },
   "request_defaults": {
     "seconds": 10.0,
@@ -32,12 +32,8 @@
     "video_decoder": "wan",
     "seed": 42
   },
-  "base_ckpt": "/path/to/MAGI-2",
-  "audio_latent_stats_path": "/path/to/MAGI-2/audio_latent_stats.safetensors",
-  "text_encoder_ckpt": "/path/to/text_encoder",
-  "video_vae_ckpt": "/path/to/vae/Wan2.2_VAE.pth",
-  "audio_vae_ckpt": "/path/to/ear_vae",
   "magi2_selective_offload": true,
   "offload_resident_blocks": 40,
-  "token_chunk_size": 2048
+  "token_chunk_size": 8192,
+  "magi2_projection_offload_policy": "both"
 }

@@ -1,104 +1,133 @@
-# Official MAGI-2 integration
+# Official MAGI-2 on two nodes
 
-The model-specific plugin CLI delegates the request, scheduler, input encoders, checkpoint loading and output to **native LightX2V**:
+This example targets the unquantized BF16 [sand-ai/MAGI-2](https://huggingface.co/sand-ai/MAGI-2)
+checkpoint on **two nodes with eight H100 GPUs each**. It uses 16 denoising
+steps, seed 42, 720p at 16:9, 25 fps for 10 seconds, Wan decoding and
+44.1 kHz stereo audio. The Dev and Preview checkpoints are outside this profile.
 
-```bash
-PLATFORM=flagos DTYPE=BF16 python -m lightx2v_fl.models.magi2.entry \
-  --model_cls magi2 --task t2av --model_path /path/to/MAGI-2 \
-  --config_json /path/to/config.json --prompt "..." --save_result_path /path/to/sample.mp4
-```
+## Install on both nodes
 
-The original model repository remains unmodified. The integration is scoped to the official (non-preview) model and restores owned host runner/module bindings on exit. The MUSA compatibility adapter requires the documented Ulysses libdevice contract and CUDA-only L2 registration contract. It rejects unknown import or dispatch layouts; use an installed LightX2V host implementing the official MAGI-2 runner and two-stage platform-hook interfaces. The exact upstream host used for hardware validation is not a public release dependency.
+Use identical, isolated accelerator environments with the LightX2V runtime
+dependencies, FlagGems and media codecs already installed. The pinned upstream
+NVIDIA recipe requires PyTorch 2.11+ and Triton 3.6+. Install Hopper
+FlashAttention 3 exposing `flash_attn_interface.flash_attn_func` with LSE
+output. Install the matching FlagCX build for FlagCX collectives.
 
-## Topology and numerical contract
-
-- Intra-node Ulysses SP and inter-node context CP have separate mesh axes. Global token owners are packed over world rank order; output velocities gather from that same order.
-- Context peers keep query rows local, exchange K/V for the same attention head slice, apply full FP32 LSE and a single learned sink term. Zero-live-query ranks still participate in the collective. No quantization, sparsity, CFG, TP or PP is implicitly enabled.
-- EP across the full token-parallel group is currently validated for the supported BF16 deployment. The original official router retains its unbiased probabilities and biased top-K selection.
-- FlagCX unquantized asynchronous exchange retains the contiguous send tensor until the work's wait completes; NCCL/MCCL and unsupported other paths remain native.
-- On MUSA the full attention provider is MATE BF16 with FP32 LSE; the MUSA BF16 expert provider defaults to existing FlagOmni MATE grouped GEMMs, using the original FP32 router and bounded static chunks. A native-provider option is for matched validation. The plugin never registers CUDA-only L2 normalization on MUSA. MUSA BF16x3 gate decomposition reuses the exact native split without querying a CUDA-only capture API. MUSA mHC pre-normalization preserves the official FP32 fallback and BF16 rounding, providing independent gate storage to satisfy Torch 2.9 custom-operator no-alias semantics. Its original FP32 projection shape remains unchanged. The portable residual mix calls the original native fallback in independent 2048-token segments, retaining its exact per-token Sinkhorn iterations and rounding while bounding scratch storage.
-
-## Selective projection offload
-
-The official BF16 EP16 capacity policy keeps all routed expert shards on device and stages only the selected projections (attention QKV/O, dense FFNs, modality-specific shared FFNs) from pinned host memory. The selected checkpoint keys are loaded directly on CPU using the original canonical key mapping, dtype, expert sharding and interleaving. Two device buffers are reused after the last compute consumer records a free event. The ready event protects every consumer. The per-layer BF16 weight inventory, selected key set, layout, layer count and pinned storage are checked before accepting model startup; the byte budget is derived from actual tensors. The policy is restricted to BF16 EP16 with all nominal blocks resident, no graph, quantization or LoRA. The documented byte counts are observations for the validated 40-layer model.
-
-This configuration is independent of whether the distributed backend is FlagCX or vendor-native CCL, allowing a matched dual-machine baseline. When the official host does not support CP2, the baseline must retain the necessary topology adapter and offload policy; it must not be described as an unchanged upstream CP2 deployment.
-
-## Correctness and release gates
-
-1. Require actual allocated hardware and exact source/checkpoint/dependency hashes.
-2. Compare full K/V context attention including ragged/padded and zero-live-query ranks with independent FP64 gold and valid backend reference.
-3. Confirm EP routing, send storage lifetime, actual representative dense/MoE blocks and repeated double-buffer reuse.
-4. Verify actual model path, all structurally identical layers, 16 steps, video/audio decode and SHA before claiming full model release. Report cold load, warmup, actual request latency, memory and decoder separately. Do not substitute the Dev checkpoint or a Turbo decoder for a Wan result.
-
-
-## Reproducible SP8 × CP2 / EP16 launch
-
-Use two nodes with eight devices each and matching native LightX2V, official
-non-Dev MAGI-2 checkpoints, auxiliary Qwen/Wan/EAR weights, and the vendor
-dependencies qualified on the selected backend. Copy
-`examples/magi2_official_sp8_cp2_ep16_bf16.json` and replace all example
-checkpoint paths. Set `use_compile=false` on the MUSA deployment; the
-portable provider is evaluated in eager execution on that runtime.
-
-Execute on both nodes (set NODE_RANK and MASTER_ADDR appropriately):
+Run from the same plugin revision on both nodes. These commands pin the
+[public host](https://github.com/ModelTC/LightX2V/tree/23a489cc754ba834a9c19a90fa28692e0d296101)
+and [FlagOmni operators](https://github.com/flagos-ai/FlagOmni/pull/3) while
+preserving the image's accelerator packages.
 
 ```bash
-PLATFORM=flagos DTYPE=BF16 LIGHTX2V_FL_GLOBAL_GEMS=0 MAGI2_MOE_MAX_H_GB=0.0625 torchrun --nnodes=2 --node_rank="$NODE_RANK" --nproc_per_node=8   --master_addr="$MASTER_ADDR" --master_port=29671   -m lightx2v_fl.models.magi2.entry --model_cls magi2 --task t2av   --model_path /path/to/MAGI-2 --config_json /path/to/config.json   --prompt "example prompt" --seconds 10 --resolution 720p --aspect_ratio 16:9   --fps 25 --seed 42 --save_result_path /path/to/sample.mp4
+git clone --no-recurse-submodules --no-checkout https://github.com/ModelTC/LightX2V.git LightX2V
+git -C LightX2V checkout --detach 23a489cc754ba834a9c19a90fa28692e0d296101
+python -m pip install --no-deps --force-reinstall ./LightX2V \
+  'flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@020ab0da5615269a207ebecfdd58965c849f30e9' .
+python -m pip check
 ```
 
-For the topology-matched vendor CCL reference set
-`LIGHTX2V_FL_DISABLE_FLAGCX=1` and, on MUSA only,
-`magi2_musa_moe_backend=native` in the configuration. Keep the same
-CP/EP topology, input, decoder, precision and selective projection offload;
-this is a matched reference retaining necessary topology compatibility, not
-an assertion of upstream native CP support.
+Follow the [upstream weight layout](https://github.com/ModelTC/LightX2V/blob/23a489cc754ba834a9c19a90fa28692e0d296101/scripts/magi2/README.md#download-weights).
+Verify the same model revisions and checksums on both nodes. Under
+`MODEL_ROOT`, LightX2V resolves the following components by default.
 
-For the baseline BF16 EP16 80-GiB configuration above, keep the existing native
-`parallel.ep_chunk_size=2048` and `MAGI2_MOE_MAX_H_GB=0.0625`
-on both CUDA arms. The latter limits H100 ranked-expert intermediate rows;
-MUSA uses its scoped existing FlagOmni provider workspace limit. Do not use
-old default 2-GiB H100 ranked workspace at full 720p context without an
-independently qualified larger capacity budget.
+| Location | Component |
+| --- | --- |
+| `base/` | Official BF16 DiT shards and `audio_latent_stats.safetensors` |
+| `text_encoder/` | Qwen/Qwen3.5-27B |
+| `vae/Wan2.2_VAE.pth` | Wan-AI/Wan2.2-TI2V-5B video VAE |
+| `ear_vae/pretrained_weight/ear_vae_44k.pyt` | earlab/EAR_VAE audio VAE |
 
-Use the same existing native token_chunk_size=2048 on both baseline hardware arms.
-This bounds dense FFNs, video post-adapter RMSNorm/projection and native
-pre-adapter temporaries without changing the task, topology, or precision.
+## Launch
 
-### Selective projection workspace policy
+Allocate eight visible GPUs per node in matching local rank order. Set
+`MASTER_ADDR` to node 0's reachable hostname, select the same free
+`MASTER_PORT` on both nodes (default 29671) and set `NODE_RANK` to 0 or 1.
+Set `MODEL_ROOT` to the directory above. Run one command per node with
+identical inputs, using a fresh output filename for each run.
 
-The default `magi2_projection_offload_policy: "base"` preserves the original
-24.46875 GiB/rank pinned projection selection. On the official BF16 EP16
-checkpoint, optional explicit configurations `shared` (additional 2.53125
-GiB/rank), `splitmerge` (6.75 GiB/rank), and `both` (9.28125 GiB/rank) move whole
-structural projection components in all 36 MoE layers. The large routed experts
-remain resident. The native tensor keys and layout are checked at load, and the total pinned byte inventory is measured from the loaded tensors. The same two event-ordered staging slots are reused;
-the largest dense-layer allocation remains unchanged for these policies.
-Only enable an extended policy together with `magi2_selective_offload` and
-verify device-specific workspace and measured end-to-end behavior.
-
-### H100 tuned deployment configuration
-
-For the measured dual-node H100 BF16 workload, keep the topology and all
-request/decoder settings above, and override these fields in the example:
-
-```json
-{
-  "magi2_projection_offload_policy": "both",
-  "token_chunk_size": 8192,
-  "parallel": {
-    "ep_chunk_size": 8192
-  },
-  "use_compile": true
-}
+```bash
+export NODE_RANK MASTER_ADDR MODEL_ROOT
+prompt="A dog runs along a sandy beach at sunset. Waves break on the shore."
+bash examples/run_magi2.sh "$MODEL_ROOT" results/beach.mp4 "$prompt"
 ```
 
-Merge the nested `parallel` override into the existing topology object; do not
-replace the object. Increase `MAGI2_MOE_MAX_H_GB` to `0.5`. The larger expert
-working set is enabled by staging additional projection components in host
-memory, not by moving routed expert shards off device. Recheck device memory
-and output quality for other model shapes or hardware. On the measured
-MUSA single-sample run, the `splitmerge` policy uses
-`token_chunk_size=2048`, `parallel.ep_chunk_size=2048`,
-`use_compile=false`, and `magi2_musa_moe_backend=mate_grouped`; the
-H100 configuration is not a portable default for MUSA.
+For first-frame conditioning, pass the same image as the fourth argument on
+both nodes. The launcher selects `i2av` for this request and `t2av` otherwise.
+
+```bash
+bash examples/run_magi2.sh "$MODEL_ROOT" results/beach-i2av.mp4 "$prompt" "$FIRST_FRAME"
+```
+
+The [launcher](../examples/run_magi2.sh) uses the plugin entry point to run
+the host CLI with scoped model adapters. Direct `lightx2v.infer` uses the
+host's own topology checks, which require EP to divide SP. This example
+uses intra-node Ulysses SP8, inter-node CP2 and world EP16. Keep the
+[example JSON](../examples/magi2_official_sp8_cp2_ep16_bf16.json) identical
+across ranks, or point `CONFIG_JSON` to the same customized settings.
+
+## Execution and memory
+
+- **Attention** uses local queries and exchanges K/V across context peers,
+  including ranks with zero live queries. The plugin retains the host's
+  QK normalization, RoPE preparation and SP output gate. FlagOmni handles
+  dense noncausal attention, padding and the learned sink using FP32 LSE.
+  This profile excludes quantized exchanges, sparse attention, progressive resolution, CFG, TP and PP.
+- **Communication** selects FlagCX when available. Check the actual process
+  group backend in the startup log. Set `LIGHTX2V_FL_DISABLE_FLAGCX=1` on
+  both nodes for a matched vendor CCL comparison with the same topology
+  adapter and offload policy. A failed operator invocation propagates its
+  error without retrying on a second backend.
+- **Projection staging** requires block offload, all 40 blocks nominally
+  resident, pinned CPU memory and two event-ordered device slots. Keep
+  LoRA, quantization and slot/CUDA Graph capture disabled. The example
+  enables compilation. Budget for the logged pinned bytes per rank times
+  eight per node, plus the loader, encoders and decoders. Routed expert
+  shards stay on device.
+- **CUDA** keeps the host's ranked experts and mHC. The launcher sets
+  `MAGI2_MOE_MAX_H_GB=0.5` by default for the host expert intermediate.
+  This limit only covers that intermediate.
+
+The `base` projection policy stages QKV, output, dense FFN and
+modality-specific shared FFN projections. `shared` adds shared experts,
+`splitmerge` adds split/merge projections, and `both` adds both groups.
+The example uses `both` with `token_chunk_size=8192` and
+`parallel.ep_chunk_size=8192`. For a smaller CUDA workspace, copy the JSON
+and set `magi2_projection_offload_policy` to `base`, both chunk sizes to
+2048 and `MAGI2_MOE_MAX_H_GB=0.0625` in the launch environment. Recheck
+peak device memory because this moves more projections onto the GPU.
+
+### Experimental MUSA path
+
+MUSA requires a compatible host runtime, Triton and MATE varlen attention
+with FP32 LSE. Use eager execution (`use_compile=false`) and size chunks
+independently. FlagOmni provides mHC and local BF16 experts. The
+`magi2_musa_moe_backend` setting selects MP31 `mate_grouped` (default),
+`flagtree` or the host's `native` implementation. The two FlagOmni paths
+require `magi2_reference_precision=false` and reject quantized weights.
+Bias affects top-K selection only. Scores use unbiased probabilities.
+
+The plugin schedules at most 8192 tokens per local MUSA expert tile and
+splits tokens or heads until FlagOmni's estimated scratch fits 2 GiB.
+A single head and token exceeding that budget fails before expert launch.
+The estimate excludes input and output storage, allocator overhead and
+vendor scratch. Total received tokens may exceed the tile size.
+
+## Verify a deployment
+
+Before serving traffic, validate operator accuracy against independent
+references and inspect device traces for the selected kernels, communication
+and staging overlap. Check all 16 ranks, the projection inventory and memory
+peaks. Compare runs with the same samples, seeds, topology, precision,
+execution mode and decoder. Report load, warmup and generation separately.
+Check complete media decoding and stream metadata for each output.
+
+```bash
+ffmpeg -v error -xerror -i results/beach.mp4 -map 0:v:0 -map 0:a:0 -f null -
+ffprobe -v error -count_frames -show_entries \
+  stream=codec_type,width,height,avg_frame_rate,nb_read_frames,sample_rate,channels \
+  -of json results/beach.mp4
+```
+
+The expected video has 250 frames at 1280×720. Record differences in video
+and audio separately. A successful import or CLI parse alone cannot qualify
+either accelerator path.

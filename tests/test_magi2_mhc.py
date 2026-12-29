@@ -1,91 +1,85 @@
-"""CPU numerical contract of the official portable mHC fallback."""
+# SPDX-License-Identifier: Apache-2.0
+"""Test the plugin dispatch contract. Numerical oracles live in FlagOmni."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 import torch
 
 
-@pytest.mark.parametrize("tokens,mhc_modality,out_modality,noncontiguous", [
-    (1, 1, 1, False),
-    (7, 1, 3, False),
-    (11, 3, 1, False),
-    (19, 3, 3, False),
-    (5, 3, 3, True),
-])
-def test_mhc_pre_norm_independent_storage_and_gold(tokens, mhc_modality, out_modality, noncontiguous):
-    pytest.importorskip("lightx2v.models.networks.magi2.kernels")
-    from lightx2v_fl.models.magi2.mhc import musa_mhc_pre_norm
+@pytest.fixture
+def wiring(monkeypatch):
+    from lightx2v_fl import dispatch
+    from lightx2v_fl.models.magi2 import mhc
 
-    torch.manual_seed(31)
-    hidden, streams = 64, 4
-    x = (torch.randn(tokens, streams, hidden) * 0.1).to(torch.bfloat16)
-    if noncontiguous:
-        x = x.transpose(1, 2).contiguous().transpose(1, 2)
-        assert not x.is_contiguous()
-    weight = torch.randn(mhc_modality * 24, streams * hidden) * 0.003
-    bias = torch.randn(24) * 0.02
-    norm_weight = 1 + torch.randn(out_modality * hidden) * 0.02
-    ids = torch.arange(tokens).div(2, rounding_mode="floor") % 3
-    args = (x, weight, bias, 1e-6, norm_weight, 1e-6, ids, mhc_modality, out_modality)
-    with torch.no_grad():
-        actual = musa_mhc_pre_norm(*args)
-        repeat = musa_mhc_pre_norm(*args)
-    assert all(torch.equal(a, b) for a, b in zip(actual, repeat))
-    assert len({a.untyped_storage().data_ptr() for a in actual}) == 3
-
-    flat = x.double().reshape(tokens, streams * hidden)
-    rms = flat / (flat.square().mean(-1, keepdim=True) + 1e-6).sqrt()
-    w = weight.double().reshape(mhc_modality, 24, streams * hidden)
-    logits = torch.stack([
-        w[int(ids[i]) if mhc_modality > 1 else 0] @ rms[i] + bias.double()
-        for i in range(tokens)
-    ])
-    gate = logits[:, :4].sigmoid().to(x.dtype).double()
-    v = (gate[:, :, None] * x.double()).sum(1).to(x.dtype).double()
-    v = v / (v.square().mean(-1, keepdim=True) + 1e-6).sqrt()
-    norm_weight = norm_weight.double().reshape(out_modality, hidden)
-    norm = (v * torch.stack([
-        norm_weight[int(ids[i]) if out_modality > 1 else 0] for i in range(tokens)
-    ])).to(x.dtype)
-    gold = (norm, logits[:, 4:8], logits[:, 8:].reshape(tokens, streams, streams))
-    for value, expected in zip(actual, gold):
-        actual64, expected64 = value.double(), expected.double()
-        err = (actual64 - expected64).square().mean().sqrt()
-        scale = expected64.square().mean().sqrt().clamp_min(1e-20)
-        assert err / scale < 0.008
+    monkeypatch.setattr(dispatch.backends, "load_flaggems", lambda: None)
+    return dispatch, mhc
 
 
-@pytest.mark.parametrize("tokens,noncontiguous", [(1, False), (2047, False), (2048, False), (2049, True), (4097, False)])
-def test_mhc_mix_chunk_exact(tokens, noncontiguous):
-    native = pytest.importorskip("lightx2v.models.networks.magi2.kernels")
-    from lightx2v_fl.models.magi2.mhc import musa_chunked_mix
+@pytest.mark.parametrize("hint", [False, True])
+def test_mhc_public_arguments(wiring, monkeypatch, hint):
+    dispatch, mhc = wiring
+    pre = Mock(return_value=(object(), object(), object()))
+    mix = Mock(return_value=object())
+    library = SimpleNamespace(mhc_pre_norm=pre, mhc_residual_mix=mix)
+    monkeypatch.setattr(dispatch.backends, "load_flagomni", lambda: library)
+    x, w, b, norm, ids = (object() for _ in range(5))
+    args = (x, w, b, 1e-6, norm, 1e-5, ids, 3, 1)
+    prepared = mhc.musa_mhc_pre_norm(*args)
+    pre.assert_called_once_with(*args)
+    assert prepared is pre.return_value
+    mix_args = (x, *prepared, 20, 1e-12)
+    y = mhc.musa_mhc_residual_mix(*mix_args, inplace=hint)
+    mix.assert_called_once_with(*mix_args, inplace=hint)
+    assert y is mix.return_value
 
-    torch.manual_seed(70)
-    streams = torch.randn(tokens, 4, 64).to(torch.bfloat16)
-    if noncontiguous:
-        streams = streams.transpose(1, 2).contiguous().transpose(1, 2)
-        assert not streams.is_contiguous()
-    residual = torch.randn(tokens, 64).to(torch.bfloat16)
-    post = torch.randn(tokens, 4)
-    res = torch.randn(tokens, 4, 4)
-    args = (streams, residual, post, res, 20, 1e-12)
-    expected = native.mix_residual_streams(*args, inplace=False)
-    before = streams.clone()
-    actual = musa_chunked_mix(native.mix_residual_streams)(*args, inplace=True)
-    assert torch.equal(expected, actual)
-    assert torch.equal(streams, before)
-    assert actual.untyped_storage().data_ptr() != streams.untyped_storage().data_ptr()
 
-    gate = (2 * post.double().sigmoid()).to(streams.dtype).double()
-    m = res.double().softmax(-1) + 1e-12
-    for _ in range(20):
-        m = m / (m.sum(-2, keepdim=True) + 1e-12)
-        m = m / (m.sum(-1, keepdim=True) + 1e-12)
-    m = m.to(streams.dtype).double()
-    golden = (
-        torch.einsum("tij,tjc->tic", m, streams.double())
-        + gate[:, :, None] * residual.double()[:, None, :]
-    ).to(streams.dtype)
-    gold64 = golden.double()
-    err = (actual.double() - gold64).square().mean().sqrt()
-    ref_err = (expected.double() - gold64).square().mean().sqrt()
-    assert err == ref_err
-    assert err / gold64.square().mean().sqrt().clamp_min(1e-20) < 0.008
+def test_mhc_missing_api_and_failure_do_not_retry(wiring, monkeypatch):
+    dispatch, mhc = wiring
+    provider = Mock(side_effect=RuntimeError("launch failed"))
+    library = SimpleNamespace(mhc_residual_mix=provider)
+    monkeypatch.setattr(dispatch.backends, "load_flagomni", lambda: library)
+    with pytest.raises(dispatch.NoImplementationError, match="mhc_pre_norm"):
+        mhc.musa_mhc_pre_norm(*(object() for _ in range(9)))
+    with pytest.raises(RuntimeError, match="launch failed"):
+        mhc.musa_mhc_residual_mix(*(object() for _ in range(4)), 20, 1e-12)
+    provider.assert_called_once()
+
+
+def test_mhc_real_flagomni_abi(wiring, monkeypatch):
+    from flag_omni import lightx2v
+
+    dispatch, mhc = wiring
+    monkeypatch.setattr(dispatch.backends, "load_flagomni", lambda: lightx2v)
+    x = torch.zeros(7, 4, 64, dtype=torch.bfloat16)
+    ids = torch.arange(7) % 3
+    with pytest.raises(NotImplementedError, match="CUDA or MUSA"):
+        mhc.musa_mhc_pre_norm(
+            x,
+            torch.zeros(72, 256),
+            torch.zeros(24),
+            1e-6,
+            torch.ones(192),
+            1e-6,
+            ids,
+            3,
+            3,
+        )
+    with pytest.raises(NotImplementedError, match="CUDA or MUSA"):
+        mhc.musa_mhc_residual_mix(
+            x, x[:, 0], torch.zeros(7, 4), torch.zeros(7, 4, 4), 20, 1e-12
+        )
+
+
+def test_mhc_override_cannot_select_sdpa(wiring, monkeypatch):
+    dispatch, mhc = wiring
+    sdpa = Mock()
+    gems = SimpleNamespace(scaled_dot_product_attention=sdpa)
+    monkeypatch.setattr(dispatch.backends, "load_flaggems", lambda: gems)
+    with pytest.raises(dispatch.NoImplementationError, match="mhc_pre_norm"):
+        mhc.musa_mhc_pre_norm(
+            *(object() for _ in range(9)),
+            dispatch_config={"mhc_pre_norm": {"order": ["flaggems"]}},
+        )
+    sdpa.assert_not_called()

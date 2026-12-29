@@ -32,7 +32,8 @@ from __future__ import annotations
 import os
 
 from loguru import logger
-from .platform_compat import host_supports_two_stage_hooks, host_device_initialized
+
+from .platform_compat import host_device_initialized, host_supports_two_stage_hooks
 
 _REGISTERED = False
 
@@ -45,6 +46,10 @@ def register_platform():
     framework-facing operator registries in this first stage: they snapshot
     the platform registry and some weight templates capture AI_DEVICE.
     """
+    # An explicit plugin.register() can also be the first import. In that
+    # case let the host discover its entry points before loading device.
+    import lightx2v_platform  # noqa: F401
+
     from . import device  # noqa: F401
 
     return _register_ops
@@ -104,10 +109,11 @@ def _register_ops() -> None:
     logger.info("[lightx2v-fl] FlagOS backend registered (PLATFORM=flagos).")
 
 
-# Preserve legacy auto-registration. Two-stage hosts must stage only the
-# device until they initialize it, then invoke the returned operator loader.
+# On a two-stage host importing device here would re-enter the host before
+# the device decorator has run. Let its entry point own both stages.
 if os.getenv("LIGHTX2V_FL_AUTO_REGISTER", "1").lower() in ("1", "true"):
     try:
-        register()
+        if not host_supports_two_stage_hooks() or host_device_initialized():
+            register()
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(f"[lightx2v-fl] auto-register skipped: {exc}")

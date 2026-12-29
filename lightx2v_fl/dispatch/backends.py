@@ -7,6 +7,8 @@ from functools import lru_cache
 
 from loguru import logger
 
+from .config import OMNI_OPS
+
 
 @lru_cache(maxsize=1)
 def load_flaggems():
@@ -55,8 +57,8 @@ def flagomni_call(op_name, args, kwargs):
     from lightx2v_fl.models.h3_operators import H3_OPERATOR_APIS
 
     public_name = (
-        "sage_attention"
-        if op_name == "sage_attention"
+        op_name
+        if op_name == "sage_attention" or op_name in OMNI_OPS
         else H3_OPERATOR_APIS.get(op_name)
     )
     if public_name is None:
@@ -90,6 +92,8 @@ def flaggems_call(gems, op_name, args, kwargs):
             (x, (x.shape[-1],), weight, bias),
             kwargs,
         )
+    if op_name != "attention":
+        return None
     # Only dense SDPA-compatible APIs accept this BHSD -> BHSD contract.
     # Varlen APIs require metadata; flash_attention_forward can return tuples.
     attention = getattr(getattr(gems, "ops", None), "attention", None)
