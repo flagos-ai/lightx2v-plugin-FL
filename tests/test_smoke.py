@@ -8,7 +8,8 @@ import torch
 
 
 def test_device_registered():
-    import lightx2v_fl  # noqa: F401  (auto-registers)
+    import lightx2v_platform  # noqa: F401  (initializes the host platform)
+    import lightx2v_fl  # noqa: F401
     from lightx2v_platform.registry_factory import PLATFORM_DEVICE_REGISTER
 
     assert "flagos" in PLATFORM_DEVICE_REGISTER
@@ -16,7 +17,10 @@ def test_device_registered():
 
 
 def test_op_keys_registered():
-    import lightx2v_fl  # noqa: F401
+    import lightx2v_fl
+    from lightx2v_platform import set_ai_device  # noqa: F401
+
+    lightx2v_fl.register()
     from lightx2v.utils.registry_factory import (
         ATTN_WEIGHT_REGISTER,
         LN_WEIGHT_REGISTER,
@@ -35,7 +39,10 @@ def test_op_keys_registered():
 
 
 def test_attn_fallback_matches_sdpa():
-    import lightx2v_fl  # noqa: F401
+    import lightx2v_fl
+    from lightx2v_platform import set_ai_device  # noqa: F401
+
+    lightx2v_fl.register()
     from lightx2v.utils.registry_factory import ATTN_WEIGHT_REGISTER
 
     torch.manual_seed(0)
@@ -52,7 +59,10 @@ def test_attn_fallback_matches_sdpa():
 
 
 def test_rms_norm_fallback():
-    import lightx2v_fl  # noqa: F401
+    import lightx2v_fl
+    from lightx2v_platform import set_ai_device  # noqa: F401
+
+    lightx2v_fl.register()
     from lightx2v.utils.registry_factory import RMS_WEIGHT_REGISTER
 
     x = torch.randn(8, 64)

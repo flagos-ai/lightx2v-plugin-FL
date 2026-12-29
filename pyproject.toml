@@ -22,15 +22,12 @@ dev = ["pytest"]
 # ---------------------------------------------------------------------------
 # Pluggable activation entry point.
 #
-# This group is consumed by the upstream hook proposed in
-# docs/upstream-entrypoint-hook.md . Once LightX2V scans this group in
-# set_ai_device(), `pip install lightx2v-plugin-fl` is enough — no source edits,
-# no manual import. Until that hook lands, activate via:
-#     import lightx2v_fl            # before `import lightx2v`
-# or set PLATFORM=flagos and rely on the import shim documented in the README.
+# Preserve the single-stage entry point; a compatible two-stage host
+# receives a deferred operator loader after device registration.
 # ---------------------------------------------------------------------------
 [project.entry-points."lightx2v.platform_plugins"]
 flagos = "lightx2v_fl:register"
+fl = "lightx2v_fl:register"
 
 [tool.setuptools.packages.find]
 where = ["."]

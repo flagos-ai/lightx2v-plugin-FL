@@ -93,7 +93,7 @@ LIGHTX2V_FL_GLOBAL_GEMS=1 PLATFORM=flagos python lightx2v/infer.py ...
 
 | Env var | Default | Effect |
 |---|---|---|
-| `LIGHTX2V_FL_AUTO_REGISTER` | `1` | Register on `import lightx2v_fl`. |
+| `LIGHTX2V_FL_AUTO_REGISTER` | `1` | Register on import for legacy hosts; stage device for a compatible two-stage host. |
 | `LIGHTX2V_FL_GLOBAL_GEMS` | `0` | `flag_gems.enable()` at aten level. |
 | `LIGHTX2V_FL_GEMS_WHITELIST` | – | Register only these ATen ops with `only_enable(include=...)`. |
 | `LIGHTX2V_FL_GEMS_BLACKLIST` | – | Replace platform/model exclusions. |
@@ -155,18 +155,16 @@ There are two paths; pick based on whether the upstream hook has landed.
 ```toml
 [project.entry-points."lightx2v.platform_plugins"]
 flagos = "lightx2v_fl:register"
+fl = "lightx2v_fl:register"
 ```
 
 Once LightX2V scans this group inside `set_ai_device()` (see
 [`docs/upstream-entrypoint-hook.md`](docs/upstream-entrypoint-hook.md)),
 `pip install lightx2v-plugin-fl` is all that's required.
 
-### Fallback — import order (works today, zero upstream change)
+### Explicit activation for embedding
 
-`import lightx2v_fl` **before** `import lightx2v`. The plugin registers its ops
-into the *final* `lightx2v.utils.registry_factory` tables, so it is immune to the
-one-shot `merge()` snapshot that copies `PLATFORM_*` registries at framework
-import time.
+Legacy hosts retain automatic registration on import. For a host with the two-stage platform-hook capability, the same entry point stages the device and returns an operator loader; the host invokes it after device initialization. Explicit registration after device initialization remains supported. Operator registration targets the final framework registry.
 
 > **The snapshot gotcha.** `registry_factory.py` runs
 > `ATTN_WEIGHT_REGISTER.merge(PLATFORM_ATTN_WEIGHT_REGISTER)` at import. `merge`

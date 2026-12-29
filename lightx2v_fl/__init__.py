@@ -22,15 +22,9 @@ Preferred (once the upstream entry-point hook lands — see
     pip install lightx2v-plugin-fl
     PLATFORM=flagos python lightx2v/infer.py ...
 
-Zero-upstream-change fallback — import this package *before* ``lightx2v`` so its
-registrations land before ``lightx2v.utils.registry_factory`` snapshots the
-platform registries::
-
-    import lightx2v_fl              # noqa: F401  (calls register())
-    import lightx2v
-
-``register()`` is idempotent and is the single entry point that wires every
-device / op / communicator into LightX2V's registries.
+The platform hook registers the device before framework initialization, then
+loads operators. Legacy embedding can explicitly call ``register()`` after
+the framework has initialized its device. ``register()`` is idempotent.
 """
 
 from __future__ import annotations
@@ -38,15 +32,36 @@ from __future__ import annotations
 import os
 
 from loguru import logger
+from .platform_compat import host_supports_two_stage_hooks, host_device_initialized
 
 _REGISTERED = False
 
 
-def register() -> None:
+def register_platform():
+    """Register the device before the host initializes AI_DEVICE.
+
+    LightX2V's two-stage platform entry point calls the returned loader after
+    device initialization and in-tree operator discovery. Do not import
+    framework-facing operator registries in this first stage: they snapshot
+    the platform registry and some weight templates capture AI_DEVICE.
+    """
+    from . import device  # noqa: F401
+
+    return _register_ops
+
+
+def register():
+    """Keep the legacy entry point; return a deferred loader only for a two-stage host."""
+    if host_supports_two_stage_hooks() and not host_device_initialized():
+        return register_platform()
+    return _register_ops()
+
+
+def _register_ops() -> None:
     """Wire the FlagOS backend into LightX2V's platform registries.
 
-    Idempotent: safe to call from the entry point, from an explicit
-    ``import lightx2v_fl``, and from tests.
+    Idempotent: call after the host initializes AI_DEVICE, normally via
+    the loader returned by register_platform().
 
     Critical timing note
     --------------------
@@ -68,9 +83,9 @@ def register() -> None:
     if _REGISTERED:
         return
 
-    # 1. Device must be registered into PLATFORM_DEVICE_REGISTER before
-    #    set_ai_device() looks it up.
-    from . import device  # noqa: F401  (registration side effect)
+    # 1. Device registration is idempotent; explicit legacy activation may
+    #    call register() directly. The two-stage host already ran this.
+    register_platform()
 
     # 2. Operators register into the *final* lightx2v registries (see docstring).
     from .ops import register_ops
@@ -89,8 +104,8 @@ def register() -> None:
     logger.info("[lightx2v-fl] FlagOS backend registered (PLATFORM=flagos).")
 
 
-# Importing the package is enough to activate it in the fallback path.
-# Guarded so a failed optional import never breaks `import lightx2v`.
+# Preserve legacy auto-registration. Two-stage hosts must stage only the
+# device until they initialize it, then invoke the returned operator loader.
 if os.getenv("LIGHTX2V_FL_AUTO_REGISTER", "1").lower() in ("1", "true"):
     try:
         register()
