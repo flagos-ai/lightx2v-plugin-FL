@@ -40,12 +40,6 @@ patches beyond those in `main`.
 
 </details>
 
-FlagRelease packages **Qwen-Image-2.1** separately with
-[Torch-FL and Diffusers](https://github.com/QwenLM/Qwen-Image-2.1#diverse-ai-chips-via-flagos).
-See the NVIDIA BF16 example on
-[Hugging Face](https://huggingface.co/FlagRelease/Qwen-Image-2.1-BF16-nvidia-FlagOS)
-or [ModelScope](https://modelscope.cn/models/FlagRelease/Qwen-Image-2.1-BF16-nvidia-FlagOS).
-
 ## Why a `flagos` meta-platform?
 
 LightX2V's `lightx2v_platform` already abstracts domestic chips, but each chip
