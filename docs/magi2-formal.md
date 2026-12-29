@@ -22,7 +22,7 @@ preserving the image's accelerator packages.
 git clone --no-recurse-submodules --no-checkout https://github.com/ModelTC/LightX2V.git LightX2V
 git -C LightX2V checkout --detach 23a489cc754ba834a9c19a90fa28692e0d296101
 python -m pip install --no-deps --force-reinstall ./LightX2V \
-  'flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@020ab0da5615269a207ebecfdd58965c849f30e9' .
+  'flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@b43f1bd23eb7f22cd26492aa1e8b825f1351fa70' .
 python -m pip check
 ```
 

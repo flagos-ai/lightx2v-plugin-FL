@@ -16,7 +16,7 @@ requires-python = ">=3.10"
 dependencies = [
     "loguru",
     "flag_gems",
-    "flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@020ab0da5615269a207ebecfdd58965c849f30e9",
+    "flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@b43f1bd23eb7f22cd26492aa1e8b825f1351fa70",
 ]
 
 [project.optional-dependencies]
