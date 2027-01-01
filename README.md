@@ -10,6 +10,36 @@ the [FlagOS](https://github.com/FlagOpen) unified multi-chip stack:
   communication library that plugs into PyTorch as a `flagcx` ProcessGroup
   backend.
 
+## Model support and downloads
+
+Download the upstream checkpoints below. For MAGI-2, expand the FlagRelease
+list to find the container image and launch commands for your device.
+
+| Model | Task | Plugin support | Hugging Face | ModelScope |
+| --- | --- | --- | --- | --- |
+| MiniMax-H3 | Text to video with audio | [Integration guide](docs/minimax-h3.md) · [PPU-ZW810E example](docs/minimax-h3-ppu.md) | [MiniMaxAI](https://huggingface.co/MiniMaxAI/MiniMax-H3) | [MiniMax](https://modelscope.cn/models/MiniMax/MiniMax-H3) |
+| Wan2.1 | Text to video | Example configs for [BF16](lightx2v_fl/configs/wan_t2v_flagos.json) and [FP8](lightx2v_fl/configs/wan_t2v_flagos_fp8.json) | [1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B) · [14B](https://huggingface.co/Wan-AI/Wan2.1-T2V-14B) | [1.3B](https://modelscope.cn/models/Wan-AI/Wan2.1-T2V-1.3B) · [14B](https://modelscope.cn/models/Wan-AI/Wan2.1-T2V-14B) |
+| Wan2.2 MoE | Image to video | End-to-end inference reported in [PR #2](https://github.com/flagos-ai/lightx2v-plugin-FL/pull/2) | [I2V-A14B](https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B) | [I2V-A14B](https://modelscope.cn/models/Wan-AI/Wan2.2-I2V-A14B) |
+| MAGI-2 | Text or first frame to video with audio | Two-node H100 example under review in [PR #10](https://github.com/flagos-ai/lightx2v-plugin-FL/pull/10) | [Base](https://huggingface.co/sand-ai/MAGI-2) | [Base](https://modelscope.cn/models/sand-ai/MAGI-2) |
+
+<details>
+<summary>MAGI-2 BF16 · FlagRelease model cards by device</summary>
+
+Use the runtime specified in each card. Some images include platform-specific
+patches beyond those in `main`.
+
+| Platform | Hugging Face | ModelScope |
+| --- | --- | --- |
+| NVIDIA | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-nvidia-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-nvidia-FlagOS) |
+| Huawei Ascend | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-ascend-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-ascend-FlagOS) |
+| Hygon | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-hygon-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-hygon-FlagOS) |
+| Kunlunxin | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-kunlunxin-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-kunlunxin-FlagOS) |
+| MetaX | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-metax-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-metax-FlagOS) |
+| Moore Threads | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-mthreads-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-mthreads-FlagOS) |
+| T-Head Zhenwu | [Hugging Face](https://huggingface.co/FlagRelease/Magi-2-BF16-zhenwu-FlagOS) | [ModelScope](https://modelscope.cn/models/FlagRelease/Magi-2-BF16-zhenwu-FlagOS) |
+
+</details>
+
 ## Why a `flagos` meta-platform?
 
 LightX2V's `lightx2v_platform` already abstracts domestic chips, but each chip
