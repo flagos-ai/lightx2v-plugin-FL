@@ -6,6 +6,8 @@ the [FlagOS](https://github.com/FlagOpen) unified multi-chip stack:
 - **[FlagGems](https://github.com/FlagOpen/FlagGems)** — a Triton operator
   library that auto-detects the underlying vendor (NVIDIA / Ascend / Cambricon /
   MetaX / MUSA / Kunlun / Iluvatar / …) and selects supported implementations for each backend.
+- **[FlagOmni](https://github.com/flagos-ai/FlagOmni)** provides the LightX2V
+  operator APIs used by the model adapters.
 - **[FlagCX](https://github.com/FlagOpen/FlagCX)** — a cross-chip collective
   communication library that plugs into PyTorch as a `flagcx` ProcessGroup
   backend.
@@ -54,12 +56,38 @@ python -m pip install --no-deps -e .
 python -m pip check
 ```
 
-No universal package version is imposed: a platform maintainer must choose and
-validate its matching operator builds. In particular, the validated P800 image
+The FlagOmni revision is pinned in the package metadata. Use the matching
+vendor builds of FlagGems and FlagCX. In particular, the validated P800 image
 uses vendor FlagGems 5.4.0rc2.post1; preserve that distribution. `--no-deps` avoids
 resolver-driven replacement but requires checking dependencies yourself.
 Generic operators can select an existing torch reference before execution;
 this is not a promise of full-model support or a fallback after a kernel error.
+
+## MAGI-2
+
+Use the [installation and launch guide](docs/magi2-formal.md) for the official
+BF16 checkpoint. The [two-node example](examples/run_magi2.sh) combines
+intra-node sequence parallelism, inter-node context parallelism and expert
+parallelism across all ranks. It stages selected projections in two device
+buffers and keeps routed expert shards resident.
+
+| Path | Operator selection | Scope |
+| --- | --- | --- |
+| H100, CP2 | FlagOmni FA3, host ranked experts and mHC | BF16 dense attention, SP8 × CP2, EP16, compile, selective offload |
+| CUDA, CP1 | Host attention, experts and mHC | Existing native capability checks apply |
+| MUSA | FlagOmni MATE attention and Triton mHC, grouped MATE or Triton experts | Experimental BF16 eager path, requires device validation |
+| Other devices | No MAGI-2 profile here | Generic platform availability does not imply model support |
+
+Use the plugin entry point with a public host that provides two-stage
+registration and the platform Triton libdevice helper. In a prepared image,
+install the exact source revisions before running the example.
+
+```bash
+git clone --no-recurse-submodules --no-checkout https://github.com/ModelTC/LightX2V.git LightX2V
+git -C LightX2V checkout --detach 23a489cc754ba834a9c19a90fa28692e0d296101
+python -m pip install --no-deps --force-reinstall ./LightX2V \
+  'flag-omni @ git+https://github.com/flagos-ai/FlagOmni.git@b43f1bd23eb7f22cd26492aa1e8b825f1351fa70' .
+```
 
 ## Use
 
@@ -93,7 +121,7 @@ LIGHTX2V_FL_GLOBAL_GEMS=1 PLATFORM=flagos python lightx2v/infer.py ...
 
 | Env var | Default | Effect |
 |---|---|---|
-| `LIGHTX2V_FL_AUTO_REGISTER` | `1` | Register on `import lightx2v_fl`. |
+| `LIGHTX2V_FL_AUTO_REGISTER` | `1` | Register on import for legacy hosts; stage device for a compatible two-stage host. |
 | `LIGHTX2V_FL_GLOBAL_GEMS` | `0` | `flag_gems.enable()` at aten level. |
 | `LIGHTX2V_FL_GEMS_WHITELIST` | – | Register only these ATen ops with `only_enable(include=...)`. |
 | `LIGHTX2V_FL_GEMS_BLACKLIST` | – | Replace platform/model exclusions. |
@@ -155,18 +183,16 @@ There are two paths; pick based on whether the upstream hook has landed.
 ```toml
 [project.entry-points."lightx2v.platform_plugins"]
 flagos = "lightx2v_fl:register"
+fl = "lightx2v_fl:register"
 ```
 
 Once LightX2V scans this group inside `set_ai_device()` (see
 [`docs/upstream-entrypoint-hook.md`](docs/upstream-entrypoint-hook.md)),
 `pip install lightx2v-plugin-fl` is all that's required.
 
-### Fallback — import order (works today, zero upstream change)
+### Explicit activation for embedding
 
-`import lightx2v_fl` **before** `import lightx2v`. The plugin registers its ops
-into the *final* `lightx2v.utils.registry_factory` tables, so it is immune to the
-one-shot `merge()` snapshot that copies `PLATFORM_*` registries at framework
-import time.
+Legacy hosts retain automatic registration on import. For a host with the two-stage platform-hook capability, the same entry point stages the device and returns an operator loader; the host invokes it after device initialization. Explicit registration after device initialization remains supported. Operator registration targets the final framework registry.
 
 > **The snapshot gotcha.** `registry_factory.py` runs
 > `ATTN_WEIGHT_REGISTER.merge(PLATFORM_ATTN_WEIGHT_REGISTER)` at import. `merge`

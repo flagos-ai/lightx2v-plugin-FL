@@ -7,7 +7,19 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
+# Public APIs with model-owned arguments. Policy may select a provider, but
+# cannot override lengths, precision, shard sizes or the workspace budget.
+OMNI_OPS = frozenset(
+    {
+        "full_attention",
+        "mhc_pre_norm",
+        "mhc_residual_mix",
+        "ranked_moe",
+        "ranked_moe_workspace_bytes",
+    }
+)
 OPERATORS = {
+    **dict.fromkeys(OMNI_OPS, frozenset()),
     "rms_norm": frozenset({"eps"}),
     "layer_norm": frozenset({"eps"}),
     "attention": frozenset({"scale", "is_causal", "dropout_p"}),
@@ -59,7 +71,7 @@ def resolve_policy(op_name, *, config=None, vendor_name="unknown"):
     policy = {"order": ["flaggems", "torch"], "parameters": {}}
     if op_name.startswith("h3_"):
         policy["order"] = ["flagomni"]
-    elif op_name == "sage_attention":
+    elif op_name == "sage_attention" or op_name in OMNI_OPS:
         policy["order"] = ["flagomni"]
     for layer in (
         defaults["platforms"].get(vendor_name, {}),
